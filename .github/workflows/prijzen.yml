@@ -1,0 +1,31 @@
+name: prijzen
+on:
+  schedule:
+    - cron: "30 21 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vorige prijzen ophalen
+        run: git clone --depth 1 --branch data "https://github.com/${{ github.repository }}" out || mkdir out
+      - name: Nieuwe prijzen ophalen
+        run: |
+          rm -rf out/.git
+          node update.js out
+      - name: Publiceren (alleen de laatste versie bewaren)
+        run: |
+          cd out
+          git init -q -b data
+          git config user.name "prijzen"
+          git config user.email "prijzen@users.noreply.github.com"
+          git add .
+          git commit -qm "prijzen $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
