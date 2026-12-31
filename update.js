@@ -7,7 +7,14 @@ const HEADERS = { "User-Agent": "card-app/1.0" };
 const BUCKETS = 200, DAY = 864e5;
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 const asking = v => (v.midPrice && (!v.lowPrice || v.midPrice <= v.lowPrice * 20) ? v.midPrice : v.lowPrice) || 0;
-const sold = v => (v.marketPrice && !(v.lowPrice && v.marketPrice < v.lowPrice * 0.2) ? v.marketPrice : 0);
+// Een echte verkoopprijs gaat altijd voor; de vraagprijs telt alleen als er niets verkocht is.
+// Eén onzinaanbod (Arctibax: gevraagd $99.999, verkocht voor $1) mag nooit de waarde worden.
+const silly = v => v.marketPrice && v.lowPrice > v.marketPrice * 5; // dan gaat ook oude onzin uit de geschiedenis
+// Met de hand nagekeken omdat de bron hier niet klopt (31-12-2026). Bedragen in dollars, 0 = geen prijs.
+const FIXED = {
+  "106999e": 7000, // Charizard Base Set 1st Edition: bron geeft $500 verkocht en $100.000 gevraagd
+  "183195": 0,     // Ace Trainer (International Challenge) [Staff]: alleen een bedrag van $60.000
+};
 const round = v => Math.round(v * 100) / 100;
 
 async function get(url) {
@@ -27,7 +34,7 @@ async function get(url) {
 }
 
 (async () => {
-  const prices = {};
+  const prices = {}, junk = new Set();
   let total = 0, failed = 0;
   for (const cat of [3, 85]) { // Engels en Japans
     const base = "https://tcgcsv.com/tcgplayer/" + cat;
@@ -43,12 +50,14 @@ async function get(url) {
           if (!old || (v.marketPrice || 0) > (old.marketPrice || 0)) best.set(key, v);
         }
         for (const [key, v] of best) {
-          const usd = round(sold(v) || asking(v));
-          if (usd) prices[key] = [usd, round(v.lowPrice || 0)];
+          const usd = round(v.marketPrice || asking(v));
+          if (usd) prices[key] = [usd, v.lowPrice > usd * 20 ? 0 : round(v.lowPrice || 0)];
+          if (silly(v)) junk.add(key);
         }
       } catch (e) { failed++; console.error(g.name + ": " + e.message); }
     }
   }
+  for (const [key, usd] of Object.entries(FIXED)) { prices[key] = [usd, 0]; junk.add(key); }
   // liever niets publiceren dan de helft
   if (failed > total * 0.05 || Object.keys(prices).length < 30000) throw new Error("te veel mislukt: " + failed + " van " + total);
 
@@ -77,7 +86,8 @@ async function get(url) {
     const p = {};
     for (const key of new Set([...Object.keys(old.p), ...buckets[i]])) {
       const row = keep.map(d => (d === today ? prices[key]?.[0] || 0 : old.p[key]?.[at.get(d)] || 0));
-      if (row.some(Boolean)) p[key] = row;
+      const clean = junk.has(key) ? row.map(x => (x > (prices[key]?.[0] || 0) * 4 ? 0 : x)) : row;
+      if (clean.some(Boolean)) p[key] = clean;
     }
     fs.writeFileSync(file, JSON.stringify({ days: keep, p }));
   }
